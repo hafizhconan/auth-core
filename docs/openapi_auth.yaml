@@ -1,0 +1,307 @@
+openapi: 3.0.3
+info:
+  title: Visea Auth API
+  version: 1.0.0
+  description: Authentication and registration endpoints for the Visea web application.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development server
+paths:
+  /auth/register:
+    post:
+      summary: User Creation -> Self Sign Up
+      description: Creates a new user account and sends a verification email.
+      tags:
+        - Authentication
+      parameters:
+        - name: Accept-Language
+          in: header
+          description: Preferred language for response messages and emails (e.g., 'en', 'id').
+          required: false
+          schema:
+            type: string
+            default: en
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '200':
+          description: Successfully registered, verification email sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: Bad request (validation errors).
+          content:
+            application/json:
+              example:
+                message: "input tidak valid"
+                errors:
+                  - field: "email"
+                    message: "required"
+                  - field: "password"
+                    message: "min"
+        '422':
+          description: Unprocessable entity (e.g., email already exists or password too weak).
+          content:
+            application/json:
+              example:
+                message: "weak password or invalid email"
+                errors:
+                  - field: "password"
+                    message: "does not contain uppercase letter"
+        '429':
+          description: Too many registration requests from this IP.
+          content:
+            application/json:
+              example:
+                message: "Too many requests. Please try again later."
+  /auth/verify-email:
+    get:
+      summary: Verify Email
+      description: Verifies a user's email using the token sent to their inbox.
+      tags:
+        - Authentication
+      parameters:
+        - name: token
+          in: query
+          description: The email verification token.
+          required: true
+          schema:
+            type: string
+        - name: Accept-Language
+          in: header
+          description: Preferred language for response messages (e.g., 'en', 'id').
+          required: false
+          schema:
+            type: string
+            default: en
+      responses:
+        '200':
+          description: Email successfully verified or already verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Bad request (missing or invalid parameter).
+          content:
+            application/json:
+              example:
+                message: "input tidak valid"
+                errors:
+                  - field: "token"
+                    message: "required"
+        '404':
+          description: Invalid or unknown verification link.
+          content:
+            application/json:
+              example:
+                message: "Invalid verification link"
+        '410':
+          description: Verification link has expired.
+          content:
+            application/json:
+              example:
+                message: "Verification link has expired"
+  /auth/invite:
+    post:
+      summary: Admin -> Invite User
+      description: Invites a new user to the platform (admin only).
+      tags:
+        - Authentication
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Accept-Language
+          in: header
+          required: false
+          schema:
+            type: string
+            default: en
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteUserRequest'
+      responses:
+        '201':
+          description: Successfully invited user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteUserResponse'
+        '409':
+          description: Conflict (user already exists).
+          content:
+            application/json:
+              example:
+                message: "User already registered"
+  /auth/accept-invite:
+    get:
+      summary: Get Invite Details
+      description: Fetches details about an invite using its token.
+      tags:
+        - Authentication
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: Accept-Language
+          in: header
+          required: false
+          schema:
+            type: string
+            default: en
+      responses:
+        '200':
+          description: Invite details successfully fetched.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteDetailsResponse'
+        '410':
+          description: Invite token is invalid or expired.
+          content:
+            application/json:
+              example:
+                message: "Invite expired or invalid"
+  /auth/accept-invite/complete:
+    post:
+      summary: User -> Accept Invite
+      description: Finalizes user registration via an invite token.
+      tags:
+        - Authentication
+      parameters:
+        - name: Accept-Language
+          in: header
+          required: false
+          schema:
+            type: string
+            default: en
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInviteRequest'
+      responses:
+        '201':
+          description: Successfully registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '410':
+          description: Invite token invalid or expired.
+          content:
+            application/json:
+              example:
+                message: "Invite expired or invalid"
+        '422':
+          description: Unprocessable entity (e.g. invalid password).
+          content:
+            application/json:
+              example:
+                message: "weak password or invalid token"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - display_name
+      properties:
+        email:
+          type: string
+          format: email
+          example: testuser@example.com
+        password:
+          type: string
+          minLength: 8
+          example: SuperS3cret!
+        display_name:
+          type: string
+          minLength: 2
+          example: Test User
+    RegisterResponse:
+      type: object
+      properties:
+        user_uuid:
+          type: string
+          format: uuid
+          example: 018g57...
+        message:
+          type: string
+          example: Please check your inbox to verify your email
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: JWT Access Token
+        refresh_token:
+          type: string
+          description: Secure Refresh Token
+        expires_in:
+          type: integer
+          description: Access Token TTL in seconds
+          example: 900
+    InviteUserRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          example: newuser@example.com
+    InviteUserResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          example: 018g57...
+        status:
+          type: string
+          example: invited
+    InviteDetailsResponse:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          example: newuser@example.com
+        requires_password_set:
+          type: boolean
+          example: true
+    AcceptInviteRequest:
+      type: object
+      required:
+        - token
+        - password
+        - display_name
+      properties:
+        token:
+          type: string
+          example: "..."
+        password:
+          type: string
+          minLength: 8
+        display_name:
+          type: string
+          minLength: 2
