@@ -2,8 +2,11 @@ package jwt
 
 import (
 	"crypto/rsa"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -27,34 +30,59 @@ type Claims struct {
 	ActiveRoleName string  `json:"active_role_name"`
 }
 
-// Manager mints and verifies JWT access tokens using RSA RS256.
+// Manager mints and verifies JWT access tokens.
 type Manager struct {
+	secret     []byte
 	privateKey *rsa.PrivateKey
-	publicKey  *rsa.PublicKey
 	ttl        time.Duration
 }
 
-// New creates a Manager with the given RSA private key and token TTL.
-// The public key is automatically derived from the private key.
-func New(privateKey *rsa.PrivateKey, ttl time.Duration) *Manager {
-	return &Manager{
-		privateKey: privateKey,
-		publicKey:  &privateKey.PublicKey,
-		ttl:        ttl,
+// New creates a Manager with the given HMAC secret and token TTL.
+// It also checks if a base64 PEM RS256 JWT_PRIVATE_KEY is available in the environment.
+func New(secret string, ttl time.Duration) *Manager {
+	manager := &Manager{
+		secret: []byte(secret),
+		ttl:    ttl,
 	}
+
+	privB64 := os.Getenv("JWT_PRIVATE_KEY")
+	if privB64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(privB64))
+		if err == nil {
+			priv, err := jwt.ParseRSAPrivateKeyFromPEM(raw)
+			if err == nil {
+				manager.privateKey = priv
+			} else {
+				fmt.Printf("jwt: failed to parse RSA private key PEM: %v\n", err)
+			}
+		} else {
+			fmt.Printf("jwt: failed to base64-decode JWT_PRIVATE_KEY: %v\n", err)
+		}
+	}
+
+	return manager
 }
 
-// Sign mints a signed RS256 access token from the given claims.
-// iat and exp are set automatically; any value already in RegisteredClaims is respected.
+// Sign mints a signed access token from the given claims.
+// It uses RS256 if a private key is loaded, falling back to HS256 if not.
 func (m *Manager) Sign(claims Claims) (string, error) {
 	now := time.Now()
 	claims.IssuedAt = jwt.NewNumericDate(now)
 	claims.ExpiresAt = jwt.NewNumericDate(now.Add(m.ttl))
 
-	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	signed, err := token.SignedString(m.privateKey)
+	if m.privateKey != nil {
+		token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		signed, err := token.SignedString(m.privateKey)
+		if err != nil {
+			return "", fmt.Errorf("jwt: failed to sign token using RS256: %w", err)
+		}
+		return signed, nil
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := token.SignedString(m.secret)
 	if err != nil {
-		return "", fmt.Errorf("jwt: failed to sign token: %w", err)
+		return "", fmt.Errorf("jwt: failed to sign token using HS256: %w", err)
 	}
 	return signed, nil
 }
@@ -63,10 +91,17 @@ func (m *Manager) Sign(claims Claims) (string, error) {
 // Returns messages.ErrTokenExpired or messages.ErrTokenInvalid on failure.
 func (m *Manager) Verify(tokenStr string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+		if m.privateKey != nil {
+			if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+				return nil, messages.ErrTokenUnexpectedMethod
+			}
+			return &m.privateKey.PublicKey, nil
+		}
+
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, messages.ErrTokenUnexpectedMethod
 		}
-		return m.publicKey, nil
+		return m.secret, nil
 	})
 
 	if err != nil {

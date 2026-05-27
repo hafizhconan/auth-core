@@ -39,8 +39,8 @@ type AuthService interface {
 	GetInviteDetails(ctx context.Context, rawToken string) (response.InviteDetailsResponse, error)
 	RegisterInvited(ctx context.Context, req request.AcceptInviteRequest, ip string, userAgent string) (response.TokenResponse, error)
 	Refresh(ctx context.Context, req request.RefreshTokenRequest, lang string, ip string) (response.TokenResponse, error)
-	CacheRolePermissions(ctx context.Context, roleID uint) error
-	GetRolePermissions(ctx context.Context, roleID uint) ([]string, error)
+	GetProfile(ctx context.Context, userUUID string) (*response.UserDTO, error)
+	UpdateProfile(ctx context.Context, userUUID string, req request.UpdateProfileRequest) (*response.UserDTO, error)
 }
 
 type authService struct {
@@ -417,19 +417,47 @@ func (s *authService) issueTokenResponse(db *gorm.DB, user *model.User, ip, user
 	}, nil
 }
 
-// createAccessToken generates a JWT access token for the given user and session.
 func (s *authService) createAccessToken(user *model.User, sessionID uint) (string, error) {
+	var orgID uint
+	if user.OrganizationID != nil {
+		orgID = *user.OrganizationID
+	}
+
+	userRole, err := s.authRepo.GetActiveUserRole(s.db, user.UUID, orgID)
+	if err != nil {
+		slog.Error("createAccessToken: failed to get user role", "user_uuid", user.UUID, "error", err)
+	}
+
+	var activeOrgID uint
+	var activeOrgName string
+	var activeRoleID uint
+	var activeRoleName string
+
+	if userRole != nil {
+		activeRoleID = userRole.RoleID
+		activeRoleName = userRole.Role.Name
+		activeOrgID = userRole.OrgID
+		if userRole.Organization.ID != 0 {
+			activeOrgName = userRole.Organization.Name
+		}
+	}
+
+	displayName := ""
+	if user.DisplayName != nil {
+		displayName = *user.DisplayName
+	}
+
 	// 1. Build Access Token (JWT) Claims
 	claims := jwt.Claims{
-		UserUUID:  user.UUID,
-		Email:     user.Email,
-		SessionID: fmt.Sprintf("%d", sessionID),
-	}
-	if user.DisplayName != nil {
-		claims.Name = *user.DisplayName
-	}
-	if user.AvatarURL != nil {
-		claims.AvatarURL = user.AvatarURL
+		UserUUID:       user.UUID,
+		Name:           displayName,
+		Email:          user.Email,
+		AvatarURL:      user.AvatarURL,
+		SessionID:      strconv.FormatUint(uint64(sessionID), 10),
+		ActiveOrgID:    activeOrgID,
+		ActiveOrgName:  activeOrgName,
+		ActiveRoleID:   activeRoleID,
+		ActiveRoleName: activeRoleName,
 	}
 
 	// 2. Sign Access Token
@@ -725,6 +753,15 @@ func (s *authService) completeLogin(user *model.User, req request.LoginRequest, 
 		s.logAttempt(user.Email, ip, &userAgent, true, nil, &user.UUID)
 		_ = s.authRepo.UpdateUserLastLogin(tx, user.ID)
 
+		var permissions []string
+		if activeRoleID != 0 {
+			permRepo := repository.NewPermissionRepository(tx)
+			permissions = permRepo.LoadPermissionsFromDB(tx.Statement.Context, activeRoleID)
+		}
+		if permissions == nil {
+			permissions = []string{}
+		}
+
 		resp = &response.LoginResponse{
 			AccessToken:  accessToken,
 			RefreshToken: plainRefreshToken,
@@ -736,6 +773,7 @@ func (s *authService) completeLogin(user *model.User, req request.LoginRequest, 
 				Email:       user.Email,
 				DisplayName: user.DisplayName,
 				AvatarURL:   user.AvatarURL,
+				Permissions: permissions,
 			},
 		}
 		return nil
@@ -1319,29 +1357,85 @@ func nilUint(v uint) *uint {
 	return &v
 }
 
-func (s *authService) CacheRolePermissions(ctx context.Context, roleID uint) error {
-	if roleID == 0 {
-		return nil
+func (s *authService) getUserDTOWithPermissions(ctx context.Context, user *model.User) (*response.UserDTO, error) {
+	dto := mapUserToDTO(user)
+
+	var orgID uint
+	if user.OrganizationID != nil {
+		orgID = *user.OrganizationID
 	}
-	permRepo := repository.NewPermissionRepository(s.db)
-	perms := permRepo.LoadPermissionsFromDB(ctx, roleID)
-	if len(perms) > 0 {
-		cacheKey := fmt.Sprintf("role_perms:%d", roleID)
-		var permsIface []interface{}
-		for _, p := range perms {
-			permsIface = append(permsIface, p)
-		}
-		s.rdb.SAdd(ctx, cacheKey, permsIface...)
-		s.rdb.Expire(ctx, cacheKey, 24*time.Hour)
+
+	userRole, err := s.authRepo.GetActiveUserRole(s.db, user.UUID, orgID)
+	if err == nil && userRole != nil {
+		permRepo := repository.NewPermissionRepository(s.db)
+		dto.Permissions = permRepo.LoadPermissionsFromDB(ctx, userRole.RoleID)
 	}
-	return nil
+
+	if dto.Permissions == nil {
+		dto.Permissions = []string{}
+	}
+
+	return dto, nil
 }
 
-func (s *authService) GetRolePermissions(ctx context.Context, roleID uint) ([]string, error) {
-	if roleID == 0 {
-		return []string{}, nil
+func (s *authService) GetProfile(ctx context.Context, userUUID string) (*response.UserDTO, error) {
+	user, err := s.userRepo.GetByUUID(s.db, userUUID)
+	if err != nil {
+		return nil, err
 	}
-	permRepo := repository.NewPermissionRepository(s.db)
-	perms := permRepo.LoadPermissionsFromDB(ctx, roleID)
-	return perms, nil
+	if user == nil {
+		return nil, messages.ErrUserNotFound
+	}
+	return s.getUserDTOWithPermissions(ctx, user)
+}
+
+func (s *authService) UpdateProfile(ctx context.Context, userUUID string, req request.UpdateProfileRequest) (*response.UserDTO, error) {
+	user, err := s.userRepo.GetByUUID(s.db, userUUID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, messages.ErrUserNotFound
+	}
+
+	if user.Email != req.Email {
+		existing, err := s.userRepo.GetByEmail(s.db, req.Email)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			return nil, messages.ErrEmailAlreadyExists
+		}
+		user.Email = req.Email
+	}
+
+	user.DisplayName = &req.DisplayName
+
+	if req.Password != nil && *req.Password != "" {
+		passwordHash, err := s.hasher.Hash(*req.Password)
+		if err != nil {
+			slog.Error("UpdateProfile: failed to hash password", "error", err)
+			return nil, err
+		}
+		user.Password = &passwordHash
+	}
+
+	if err := s.userRepo.Update(s.db, user); err != nil {
+		return nil, err
+	}
+
+	return s.getUserDTOWithPermissions(ctx, user)
+}
+
+func mapUserToDTO(user *model.User) *response.UserDTO {
+	if user == nil {
+		return nil
+	}
+	return &response.UserDTO{
+		ID:          user.ID,
+		UUID:        user.UUID,
+		Email:       user.Email,
+		DisplayName: user.DisplayName,
+		AvatarURL:   user.AvatarURL,
+	}
 }

@@ -116,6 +116,21 @@ func RunSeeder(db *gorm.DB, hasher *crypto.Hasher) {
 		{SvcID: svcCMS.ID, Key: "articles:edit", FullKey: "cms:articles:edit", Description: ptr("Edit articles")},
 		{SvcID: svcCMS.ID, Key: "articles:delete", FullKey: "cms:articles:delete", Description: ptr("Delete articles")},
 		{SvcID: svcCMS.ID, Key: "articles:restore", FullKey: "cms:articles:restore", Description: ptr("Restore articles")},
+		{SvcID: svcCMS.ID, Key: "settings:read", FullKey: "cms:settings:read", Description: ptr("Read settings")},
+		{SvcID: svcCMS.ID, Key: "settings:write", FullKey: "cms:settings:write", Description: ptr("Write settings")},
+		{SvcID: svcCMS.ID, Key: "settings:edit", FullKey: "cms:settings:edit", Description: ptr("Edit settings")},
+		{SvcID: svcCMS.ID, Key: "settings:delete", FullKey: "cms:settings:delete", Description: ptr("Delete settings")},
+		{SvcID: svcCMS.ID, Key: "settings:restore", FullKey: "cms:settings:restore", Description: ptr("Restore settings")},
+		{SvcID: svcCMS.ID, Key: "schools:read", FullKey: "cms:schools:read", Description: ptr("Read schools")},
+		{SvcID: svcCMS.ID, Key: "schools:write", FullKey: "cms:schools:write", Description: ptr("Write schools")},
+		{SvcID: svcCMS.ID, Key: "schools:edit", FullKey: "cms:schools:edit", Description: ptr("Edit schools")},
+		{SvcID: svcCMS.ID, Key: "schools:delete", FullKey: "cms:schools:delete", Description: ptr("Delete schools")},
+		{SvcID: svcCMS.ID, Key: "schools:restore", FullKey: "cms:schools:restore", Description: ptr("Restore schools")},
+		{SvcID: svcCMS.ID, Key: "categories:read", FullKey: "cms:categories:read", Description: ptr("Read categories")},
+		{SvcID: svcCMS.ID, Key: "categories:write", FullKey: "cms:categories:write", Description: ptr("Write categories")},
+		{SvcID: svcCMS.ID, Key: "categories:edit", FullKey: "cms:categories:edit", Description: ptr("Edit categories")},
+		{SvcID: svcCMS.ID, Key: "categories:delete", FullKey: "cms:categories:delete", Description: ptr("Delete categories")},
+		{SvcID: svcCMS.ID, Key: "categories:restore", FullKey: "cms:categories:restore", Description: ptr("Restore categories")},
 	}
 
 	// 7. Insert Permissions and bind to Role

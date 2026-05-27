@@ -140,19 +140,14 @@ func parseRSAPrivateKeyFromBase64(b64 string) (*rsa.PrivateKey, error) {
 	return key, nil
 }
 
-// InitJWT creates a JWT Manager using the RSA private key and TTL from config.
+// InitJWT creates a JWT Manager using the secret and TTL from config.
 // Logs a warning if JWT_PRIVATE_KEY is empty (unsafe in production).
 func InitJWT(cfg *JWTConfig) *jwtpkg.Manager {
 	if cfg.PrivateKey == "" {
 		slog.Warn("JWT_PRIVATE_KEY is not set — JWT signing will fail (unsafe in production)")
 	}
 	ttl := time.Duration(cfg.AccessTTLMins) * time.Minute
-	privKey, err := parseRSAPrivateKeyFromBase64(cfg.PrivateKey)
-	if err != nil {
-		slog.Error("Failed to load JWT private key", "error", err)
-		os.Exit(1)
-	}
-	return jwtpkg.New(privKey, ttl)
+	return jwtpkg.New(cfg.PrivateKey, ttl)
 }
 
 // InitRedis creates and validates a Redis client connection.

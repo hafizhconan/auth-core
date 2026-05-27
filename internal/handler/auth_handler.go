@@ -413,7 +413,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": messages.Translate(lang, messages.SuccessResetPassword)})
 }
 
-func (h *AuthHandler) Me(c *gin.Context) {
+func (h *AuthHandler) GetProfile(c *gin.Context) {
 	lang := messages.ParseLang(c.GetHeader("Accept-Language"))
 
 	userInfo := helpers.GetUserInformation(c)
@@ -422,22 +422,65 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
-	var permissions []string = []string{}
-	if userInfo.ActiveRoleID != 0 {
-		_ = h.authService.CacheRolePermissions(c.Request.Context(), userInfo.ActiveRoleID)
-		if perms, err := h.authService.GetRolePermissions(c.Request.Context(), userInfo.ActiveRoleID); err == nil {
-			permissions = perms
-		}
+	user, err := h.authService.GetProfile(c.Request.Context(), userInfo.UserUUID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"message": messages.Translate(lang, messages.ErrUserNotFound)})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "OK",
-		"data": gin.H{
-			"uuid":         userInfo.UserUUID,
-			"email":        userInfo.Email,
-			"display_name": userInfo.Name,
-			"avatar_url":   userInfo.AvatarURL,
-			"permissions":  permissions,
-		},
+		"message": messages.Translate(lang, messages.SuccessGet, "profile"),
+		"data":    user,
+	})
+}
+
+func (h *AuthHandler) UpdateProfile(c *gin.Context) {
+	lang := messages.ParseLang(c.GetHeader("Accept-Language"))
+
+	userInfo := helpers.GetUserInformation(c)
+	if userInfo == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": messages.Translate(lang, messages.ErrUnauthorized)})
+		return
+	}
+
+	var req request.UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		validationError := helpers.GenerateErrorValidationResponse(err)
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"message": messages.Translate(lang, messages.ErrGeneralInvalidInput),
+			"errors":  validationError.Errors,
+		})
+		return
+	}
+
+	// Validate Password Strength if provided
+	if req.Password != nil && *req.Password != "" {
+		if err := validate.Strong(*req.Password); err != nil {
+			validationError := helpers.ErrorResponse{
+				Errors: []helpers.ValidationError{
+					{FieldName: "password", RuleMessage: err.Error()},
+				},
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"message": messages.Translate(lang, messages.ErrGeneralInvalidInput),
+				"errors":  validationError.Errors,
+			})
+			return
+		}
+	}
+
+	user, err := h.authService.UpdateProfile(c.Request.Context(), userInfo.UserUUID, req)
+	if err != nil {
+		if errors.Is(err, messages.ErrEmailAlreadyExists) {
+			c.JSON(http.StatusConflict, gin.H{"message": messages.Translate(lang, messages.ErrEmailAlreadyExists)})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"message": messages.Translate(lang, messages.ErrInternalServer)})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": messages.Translate(lang, messages.SuccessUpdate, "profile"),
+		"data":    user,
 	})
 }

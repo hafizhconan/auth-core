@@ -12,11 +12,12 @@ type LoginResponse struct {
 
 // UserDTO is a minimal user representation returned inside LoginResponse.
 type UserDTO struct {
-	ID          uint    `json:"id"`
-	UUID        string  `json:"uuid"`
-	Email       string  `json:"email"`
-	DisplayName *string `json:"display_name"`
-	AvatarURL   *string `json:"avatar_url"`
+	ID          uint     `json:"id"`
+	UUID        string   `json:"uuid"`
+	Email       string   `json:"email"`
+	DisplayName *string  `json:"display_name"`
+	AvatarURL   *string  `json:"avatar_url"`
+	Permissions []string `json:"permissions"`
 }
 
 // TokenResponse represents the JWT access and refresh tokens.

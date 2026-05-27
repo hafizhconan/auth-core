@@ -71,8 +71,13 @@ func InitRoutes(router *gin.Engine, appConfig *config.AppConfig, rdb *redis.Clie
 			auth.POST("/accept-invite/complete", authHandler.RegisterInvited)
 			auth.POST("/token/refresh", authHandler.Refresh)
 
-			// Me — returns current user from JWT (used by services for SSO token validation)
-			auth.GET("/me", middleware.Auth(jwtManager, rdb), authHandler.Me)
+			// Authenticated Profile Routes
+			meGroup := auth.Group("/me")
+			meGroup.Use(middleware.Auth(jwtManager, rdb))
+			{
+				meGroup.GET("", authHandler.GetProfile)
+				meGroup.PUT("", authHandler.UpdateProfile)
+			}
 
 			// Service Routes (protected)
 			svcGroup := auth.Group("/services")

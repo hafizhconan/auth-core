@@ -63,3 +63,9 @@ type OTPLoginRequest struct {
 	Email string `json:"email" binding:"required,email"`
 }
 
+// UpdateProfileRequest represents the payload for updating a user profile.
+type UpdateProfileRequest struct {
+	DisplayName string  `json:"display_name" binding:"required,min=2"`
+	Email       string  `json:"email" binding:"required,email"`
+	Password    *string `json:"password,omitempty" binding:"omitempty,min=8"`
+}
